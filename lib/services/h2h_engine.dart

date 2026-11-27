@@ -8,6 +8,7 @@ enum TrxStatus { success, pending, failed }
 
 class ProductRoute {
   final int? id;
+  final String operatorName;
   final String masterSku;
   final String productName;
   final String providerId;
@@ -18,6 +19,7 @@ class ProductRoute {
 
   ProductRoute({
     this.id,
+    required this.operatorName,
     required this.masterSku,
     required this.productName,
     required this.providerId,
@@ -29,6 +31,7 @@ class ProductRoute {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        'operator_name': operatorName,
         'master_sku': masterSku,
         'product_name': productName,
         'provider_id': providerId,
@@ -40,6 +43,7 @@ class ProductRoute {
 
   factory ProductRoute.fromMap(Map<String, dynamic> map) => ProductRoute(
         id: map['id'],
+        operatorName: map['operator_name'] ?? 'UMUM',
         masterSku: map['master_sku'],
         productName: map['product_name'],
         providerId: map['provider_id'],
@@ -48,6 +52,42 @@ class ProductRoute {
         sellPrice: map['sell_price'],
         isNormal: map['is_normal'] == 1,
       );
+}
+
+class PrefixItem {
+  final int? id;
+  final String prefix;
+  final String operatorName;
+
+  PrefixItem({this.id, required this.prefix, required this.operatorName});
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'prefix': prefix,
+        'operator_name': operatorName,
+      };
+
+  factory PrefixItem.fromMap(Map<String, dynamic> map) => PrefixItem(
+        id: map['id'],
+        prefix: map['prefix'],
+        operatorName: map['operator_name'],
+      );
+}
+
+class ApiCredentials {
+  final String digiUser;
+  final String digiKey;
+  final String iakUser;
+  final String iakKey;
+  final bool iakProduction;
+
+  ApiCredentials({
+    required this.digiUser,
+    required this.digiKey,
+    required this.iakUser,
+    required this.iakKey,
+    required this.iakProduction,
+  });
 }
 
 class TransactionResult {
@@ -77,15 +117,35 @@ class DbHelper {
   Future<Database> get database async {
     if (_database != null) return _database!;
     final dbPath = await getDatabasesPath();
-    final path = join(dbPath, 'new_label_store.db');
+    final path = join(dbPath, 'new_label_store_v2.db');
     _database = await openDatabase(path, version: 1, onCreate: _createDB);
     return _database!;
   }
 
   Future<void> _createDB(Database db, int version) async {
     await db.execute('''
+      CREATE TABLE api_settings (
+        id INTEGER PRIMARY KEY,
+        digi_user TEXT NOT NULL,
+        digi_key TEXT NOT NULL,
+        iak_user TEXT NOT NULL,
+        iak_key TEXT NOT NULL,
+        iak_production INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE operator_prefixes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        prefix TEXT UNIQUE NOT NULL,
+        operator_name TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
       CREATE TABLE product_routes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        operator_name TEXT NOT NULL,
         master_sku TEXT NOT NULL,
         product_name TEXT NOT NULL,
         provider_id TEXT NOT NULL,
@@ -110,29 +170,245 @@ class DbHelper {
       )
     ''');
 
-    await db.insert(
-      'product_routes',
+    await db.insert('api_settings', {
+      'id': 1,
+      'digi_user': '',
+      'digi_key': '',
+      'iak_user': '',
+      'iak_key': '',
+      'iak_production': 0,
+    });
+
+    final defaultPrefixes = <String, String>{
+      '0811': 'TELKOMSEL',
+      '0812': 'TELKOMSEL',
+      '0813': 'TELKOMSEL',
+      '0821': 'TELKOMSEL',
+      '0822': 'TELKOMSEL',
+      '0823': 'TELKOMSEL',
+      '0851': 'TELKOMSEL',
+      '0852': 'TELKOMSEL',
+      '0853': 'TELKOMSEL',
+      '0814': 'INDOSAT',
+      '0815': 'INDOSAT',
+      '0816': 'INDOSAT',
+      '0855': 'INDOSAT',
+      '0856': 'INDOSAT',
+      '0857': 'INDOSAT',
+      '0858': 'INDOSAT',
+      '0817': 'XL',
+      '0818': 'XL',
+      '0819': 'XL',
+      '0859': 'XL',
+      '0877': 'XL',
+      '0878': 'XL',
+      '0831': 'AXIS',
+      '0832': 'AXIS',
+      '0833': 'AXIS',
+      '0838': 'AXIS',
+      '0895': 'THREE',
+      '0896': 'THREE',
+      '0897': 'THREE',
+      '0898': 'THREE',
+      '0899': 'THREE',
+      '0881': 'SMARTFREN',
+      '0882': 'SMARTFREN',
+      '0883': 'SMARTFREN',
+      '0884': 'SMARTFREN',
+      '0885': 'SMARTFREN',
+      '0886': 'SMARTFREN',
+      '0887': 'SMARTFREN',
+      '0888': 'SMARTFREN',
+      '0889': 'SMARTFREN',
+    };
+
+    for (final entry in defaultPrefixes.entries) {
+      await db.insert('operator_prefixes', {
+        'prefix': entry.key,
+        'operator_name': entry.value,
+      });
+    }
+
+    final sampleProducts = [
       ProductRoute(
+        operatorName: 'TELKOMSEL',
+        masterSku: 'TSEL5',
+        productName: 'Telkomsel 5.000',
+        providerId: 'DIGIFLAZZ',
+        supplierSku: 's5',
+        basePrice: 5250,
+        sellPrice: 7000,
+      ),
+      ProductRoute(
+        operatorName: 'TELKOMSEL',
         masterSku: 'TSEL10',
         productName: 'Telkomsel 10.000',
         providerId: 'DIGIFLAZZ',
         supplierSku: 's10',
         basePrice: 10150,
         sellPrice: 12000,
-      ).toMap(),
-    );
-
-    await db.insert(
-      'product_routes',
+      ),
       ProductRoute(
+        operatorName: 'TELKOMSEL',
         masterSku: 'TSEL10',
         productName: 'Telkomsel 10.000',
         providerId: 'IAK',
         supplierSku: 'htelkomsel10',
         basePrice: 10225,
         sellPrice: 12000,
-      ).toMap(),
+      ),
+      ProductRoute(
+        operatorName: 'INDOSAT',
+        masterSku: 'ISAT5',
+        productName: 'Indosat 5.000',
+        providerId: 'DIGIFLAZZ',
+        supplierSku: 'i5',
+        basePrice: 5400,
+        sellPrice: 7000,
+      ),
+      ProductRoute(
+        operatorName: 'INDOSAT',
+        masterSku: 'ISAT10',
+        productName: 'Indosat 10.000',
+        providerId: 'DIGIFLAZZ',
+        supplierSku: 'i10',
+        basePrice: 10300,
+        sellPrice: 12000,
+      ),
+      ProductRoute(
+        operatorName: 'INDOSAT',
+        masterSku: 'ISAT10',
+        productName: 'Indosat 10.000',
+        providerId: 'IAK',
+        supplierSku: 'hindosat10',
+        basePrice: 10350,
+        sellPrice: 12000,
+      ),
+      ProductRoute(
+        operatorName: 'XL',
+        masterSku: 'XL10',
+        productName: 'XL 10.000',
+        providerId: 'DIGIFLAZZ',
+        supplierSku: 'x10',
+        basePrice: 10250,
+        sellPrice: 12000,
+      ),
+    ];
+
+    for (final item in sampleProducts) {
+      await db.insert('product_routes', item.toMap());
+    }
+  }
+
+  // --- API CREDENTIALS ---
+  Future<ApiCredentials> getCredentials() async {
+    final db = await instance.database;
+    final maps = await db.query('api_settings', where: 'id = 1');
+    if (maps.isEmpty) {
+      return ApiCredentials(
+        digiUser: '',
+        digiKey: '',
+        iakUser: '',
+        iakKey: '',
+        iakProduction: false,
+      );
+    }
+    final row = maps.first;
+    return ApiCredentials(
+      digiUser: (row['digi_user'] ?? '').toString(),
+      digiKey: (row['digi_key'] ?? '').toString(),
+      iakUser: (row['iak_user'] ?? '').toString(),
+      iakKey: (row['iak_key'] ?? '').toString(),
+      iakProduction: (row['iak_production'] ?? 0) == 1,
     );
+  }
+
+  Future<void> saveCredentials(ApiCredentials creds) async {
+    final db = await instance.database;
+    await db.update(
+      'api_settings',
+      {
+        'digi_user': creds.digiUser.trim(),
+        'digi_key': creds.digiKey.trim(),
+        'iak_user': creds.iakUser.trim(),
+        'iak_key': creds.iakKey.trim(),
+        'iak_production': creds.iakProduction ? 1 : 0,
+      },
+      where: 'id = 1',
+    );
+  }
+
+  // --- PREFIX ---
+  Future<String?> detectOperator(String phone) async {
+    String clean = phone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (clean.startsWith('62')) {
+      clean = '0${clean.substring(2)}';
+    }
+    if (clean.length < 4) return null;
+    final prefix4 = clean.substring(0, 4);
+
+    final db = await instance.database;
+    final maps = await db.query(
+      'operator_prefixes',
+      where: 'prefix = ?',
+      whereArgs: [prefix4],
+    );
+    if (maps.isNotEmpty) {
+      return maps.first['operator_name'].toString();
+    }
+    return null;
+  }
+
+  Future<List<PrefixItem>> getAllPrefixes() async {
+    final db = await instance.database;
+    final maps = await db.query('operator_prefixes', orderBy: 'prefix ASC');
+    return maps.map((e) => PrefixItem.fromMap(e)).toList();
+  }
+
+  Future<void> upsertPrefix(String prefix, String operatorName) async {
+    final db = await instance.database;
+    await db.insert(
+      'operator_prefixes',
+      {
+        'prefix': prefix.trim(),
+        'operator_name': operatorName.trim().toUpperCase(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deletePrefix(int id) async {
+    final db = await instance.database;
+    await db.delete('operator_prefixes', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- PRODUCTS & ROUTES ---
+  Future<List<ProductRoute>> getAllRoutes() async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'product_routes',
+      orderBy: 'operator_name ASC, sell_price ASC, base_price ASC',
+    );
+    return maps.map((e) => ProductRoute.fromMap(e)).toList();
+  }
+
+  Future<List<ProductRoute>> getCatalogByOperator(String operatorName) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'product_routes',
+      where: 'operator_name = ? AND is_normal = 1',
+      whereArgs: [operatorName.toUpperCase()],
+      orderBy: 'sell_price ASC, base_price ASC',
+    );
+    // Kelompokkan berdasarkan master_sku agar muncul 1 kartu produk dengan harga modal termurah
+    final Map<String, ProductRoute> grouped = {};
+    for (final m in maps) {
+      final item = ProductRoute.fromMap(m);
+      if (!grouped.containsKey(item.masterSku)) {
+        grouped[item.masterSku] = item;
+      }
+    }
+    return grouped.values.toList();
   }
 
   Future<List<ProductRoute>> getRoutesByMasterSku(String masterSku) async {
@@ -144,6 +420,25 @@ class DbHelper {
       orderBy: 'base_price ASC',
     );
     return maps.map((e) => ProductRoute.fromMap(e)).toList();
+  }
+
+  Future<void> saveProductRoute(ProductRoute route) async {
+    final db = await instance.database;
+    if (route.id == null) {
+      await db.insert('product_routes', route.toMap());
+    } else {
+      await db.update(
+        'product_routes',
+        route.toMap(),
+        where: 'id = ?',
+        whereArgs: [route.id],
+      );
+    }
+  }
+
+  Future<void> deleteProductRoute(int id) async {
+    final db = await instance.database;
+    await db.delete('product_routes', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<void> saveTransaction(Map<String, dynamic> trxData) async {
@@ -183,6 +478,14 @@ class DigiflazzService implements BaseProviderService {
     required String supplierSku,
     required String customerNo,
   }) async {
+    if (username.isEmpty || apiKey.isEmpty) {
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: 'API Digiflazz belum diisi di menu Setting API',
+      );
+    }
     try {
       final response = await http
           .post(
@@ -273,6 +576,14 @@ class IakService implements BaseProviderService {
     required String supplierSku,
     required String customerNo,
   }) async {
+    if (username.isEmpty || apiKey.isEmpty) {
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: 'API IAK belum diisi di menu Setting API',
+      );
+    }
     final baseUrl = isProduction
         ? 'https://prepaid.iak.id/api'
         : 'https://prepaid.iak.dev/api';
@@ -343,15 +654,23 @@ class IakService implements BaseProviderService {
 }
 
 class TransactionRouter {
-  final Map<String, BaseProviderService> _providers;
-
-  TransactionRouter(List<BaseProviderService> providerList)
-      : _providers = {for (var p in providerList) p.providerId: p};
-
   Future<TransactionResult> executeOrder({
     required String masterSku,
     required String customerNo,
   }) async {
+    final creds = await DbHelper.instance.getCredentials();
+    final providers = <String, BaseProviderService>{
+      'DIGIFLAZZ': DigiflazzService(
+        username: creds.digiUser,
+        apiKey: creds.digiKey,
+      ),
+      'IAK': IakService(
+        username: creds.iakUser,
+        apiKey: creds.iakKey,
+        isProduction: creds.iakProduction,
+      ),
+    };
+
     final routes = await DbHelper.instance.getRoutesByMasterSku(masterSku);
 
     if (routes.isEmpty) {
@@ -368,7 +687,7 @@ class TransactionRouter {
 
     for (int i = 0; i < routes.length; i++) {
       final route = routes[i];
-      final service = _providers[route.providerId];
+      final service = providers[route.providerId];
       if (service == null) continue;
 
       final attemptRefId = '$baseRefId-$i';
