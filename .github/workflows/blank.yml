@@ -24,15 +24,25 @@ jobs:
 
       - name: Siapkan Folder Android Tanpa Menimpa lib/
         run: |
-          # Hapus spasi di belakang nama pubspec.yaml jika ada
+          # 1. Rapikan nama pubspec.yaml jika ada spasi di belakangnya
           for f in pubspec.yaml*; do
             if [ -f "$f" ] && [ "$f" != "pubspec.yaml" ]; then
               mv "$f" pubspec.yaml
             fi
           done
 
-          # Bersihkan spasi di belakang folder/file di dalam lib/ jika ada
-          find . -maxdepth 3 -depth -name "* " | while IFS= read -r item; do
+          # 2. Satukan semua folder yang diawali 'lib' (termasuk 'lib ') ke dalam 'lib' bersih
+          mkdir -p _lib_clean
+          for d in lib*; do
+            if [ -d "$d" ]; then
+              cp -rn "$d"/* _lib_clean/ 2>/dev/null || true
+            fi
+          done
+          rm -rf lib*
+          mv _lib_clean lib
+
+          # 3. Bersihkan spasi di belakang nama subfolder/file di dalam lib/
+          find lib -depth -name "* " | while IFS= read -r item; do
             clean=$(echo "$item" | sed 's/ *$//')
             if [ "$item" != "$clean" ]; then
               if [ -d "$item" ]; then
@@ -45,7 +55,10 @@ jobs:
             fi
           done
 
-          ls -la
+          # Cek struktur lib hasil pembersihan
+          find lib -maxdepth 3
+
+          # 4. Buat kerangka Android di folder sementara agar lib/ aman
           flutter create --org com.newlabelstore --project-name kasir --platforms android /tmp/template_app
           rm -rf android
           cp -r /tmp/template_app/android ./android
