@@ -22,43 +22,37 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Siapkan Folder Android Tanpa Menimpa lib/
+      - name: Auto-Deteksi & Susun Ulang File Proyek
         run: |
-          # 1. Rapikan nama pubspec.yaml jika ada spasi di belakangnya
+          echo "=== DAFTAR SEMUA FILE DI REPO ==="
+          find . -maxdepth 4 -not -path '*/.*'
+
+          # 1. Rapikan nama pubspec.yaml
           for f in pubspec.yaml*; do
             if [ -f "$f" ] && [ "$f" != "pubspec.yaml" ]; then
               mv "$f" pubspec.yaml
             fi
           done
 
-          # 2. Satukan semua folder yang diawali 'lib' (termasuk 'lib ') ke dalam 'lib' bersih
-          mkdir -p _lib_clean
-          for d in lib*; do
-            if [ -d "$d" ]; then
-              cp -rn "$d"/* _lib_clean/ 2>/dev/null || true
-            fi
-          done
+          # 2. Cari main.dart dan h2h_engine.dart di mana pun posisinya, lalu susun ulang folder lib/
+          MAIN_FILE=$(find . -type f -name "*main.dart*" | head -n 1)
+          ENGINE_FILE=$(find . -type f -name "*h2h_engine.dart*" | head -n 1)
+
+          mkdir -p _clean_lib/services
+          if [ -n "$MAIN_FILE" ]; then
+            cp "$MAIN_FILE" _clean_lib/main.dart
+          fi
+          if [ -n "$ENGINE_FILE" ]; then
+            cp "$ENGINE_FILE" _clean_lib/services/h2h_engine.dart
+          fi
+
           rm -rf lib*
-          mv _lib_clean lib
+          mv _clean_lib lib
 
-          # 3. Bersihkan spasi di belakang nama subfolder/file di dalam lib/
-          find lib -depth -name "* " | while IFS= read -r item; do
-            clean=$(echo "$item" | sed 's/ *$//')
-            if [ "$item" != "$clean" ]; then
-              if [ -d "$item" ]; then
-                mkdir -p "$clean"
-                cp -rn "$item"/* "$clean"/ 2>/dev/null || true
-                rm -rf "$item"
-              else
-                mv "$item" "$clean"
-              fi
-            fi
-          done
+          echo "=== ISI FOLDER LIB SETELAH DIRAPIKAN ==="
+          ls -la lib lib/services
 
-          # Cek struktur lib hasil pembersihan
-          find lib -maxdepth 3
-
-          # 4. Buat kerangka Android di folder sementara agar lib/ aman
+          # 3. Buat kerangka Android di folder sementara agar lib/ aman
           flutter create --org com.newlabelstore --project-name kasir --platforms android /tmp/template_app
           rm -rf android
           cp -r /tmp/template_app/android ./android
@@ -77,5 +71,5 @@ jobs:
       - name: Upload File APK
         uses: actions/upload-artifact@v4
         with:
-          name: New-Label-Store-APK 1.02
+          name: New-Label-Store-APK
           path: build/app/outputs/flutter-apk/app-release.apk
