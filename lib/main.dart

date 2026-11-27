@@ -1,0 +1,131 @@
+import 'package:flutter/material.dart';
+import 'services/h2h_engine.dart';
+
+void main() {
+  runApp(const NewLabelStoreApp());
+}
+
+class NewLabelStoreApp extends StatelessWidget {
+  const NewLabelStoreApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'New Label Store',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+        useMaterial3: true,
+      ),
+      home: const HomeKasirScreen(),
+    );
+  }
+}
+
+class HomeKasirScreen extends StatefulWidget {
+  const HomeKasirScreen({super.key});
+
+  @override
+  State<HomeKasirScreen> createState() => _HomeKasirScreenState();
+}
+
+class _HomeKasirScreenState extends State<HomeKasirScreen> {
+  final TextEditingController _phoneController = TextEditingController();
+  late final TransactionRouter _router;
+  bool _isLoading = false;
+  String _statusLog = 'New Label Store siap melayani transaksi.';
+
+  @override
+  void initState() {
+    super.initState();
+    _router = TransactionRouter([
+      DigiflazzService(
+        username: 'USERNAME_DIGIFLAZZ_ANDA',
+        apiKey: 'DEV_KEY_DIGIFLAZZ_ANDA',
+      ),
+      IakService(
+        username: 'NO_HP_IAK_ANDA',
+        apiKey: 'SANDBOX_KEY_IAK_ANDA',
+        isProduction: false,
+      ),
+    ]);
+  }
+
+  Future<void> _prosesBeli(String masterSku) async {
+    final phone = _phoneController.text.trim();
+    if (phone.isEmpty) {
+      setState(() => _statusLog = 'Masukkan nomor tujuan terlebih dahulu.');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _statusLog = 'Mengirim pesanan $masterSku ke jalur termurah...';
+    });
+
+    final res = await _router.executeOrder(
+      masterSku: masterSku,
+      customerNo: phone,
+    );
+
+    setState(() {
+      _isLoading = false;
+      _statusLog = '''
+Status: ${res.status.name.toUpperCase()}
+Jalur: ${res.providerUsed}
+Ref ID: ${res.refId}
+SN: ${res.sn.isEmpty ? '-' : res.sn}
+Pesan: ${res.message}
+''';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('New Label Store'),
+        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _phoneController,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Nomor HP / ID Pelanggan',
+                border: OutlineInputBorder(),
+                hintText: 'Contoh: 081234567890',
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _isLoading ? null : () => _prosesBeli('TSEL10'),
+              icon: const Icon(Icons.send),
+              label: const Text('Beli Telkomsel 10.000 (Auto-Route)'),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Log Transaksi:',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade200,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : Text(_statusLog),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
