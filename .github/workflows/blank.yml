@@ -1,8 +1,6 @@
 name: Build APK New Label Store
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -24,9 +22,11 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Siapkan Kerangka Android
+      - name: Siapkan Folder Android Tanpa Menimpa lib/
         run: |
-          flutter create --org com.newlabelstore --project-name kasir --platforms android .
+          flutter create --org com.newlabelstore --project-name kasir --platforms android /tmp/template_app
+          rm -rf android
+          cp -r /tmp/template_app/android ./android
 
           sed -i 's/android:label="[^"]*"/android:label="New Label Store"/g' android/app/src/main/AndroidManifest.xml
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
@@ -42,5 +42,5 @@ jobs:
       - name: Upload File APK
         uses: actions/upload-artifact@v4
         with:
-          name: New-Label-Store-APK 1.01
+          name: New-Label-Store-APK 1.02
           path: build/app/outputs/flutter-apk/app-release.apk
