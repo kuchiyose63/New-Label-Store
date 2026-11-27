@@ -20,6 +20,7 @@ class NewLabelStoreApp extends StatelessWidget {
       home: const HomeKasirScreen(),
     );
   }
+
 }
 
 class HomeKasirScreen extends StatefulWidget {
