@@ -17,115 +17,779 @@ class NewLabelStoreApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const HomeKasirScreen(),
+      home: const MainNavigationScreen(),
     );
   }
-
 }
 
-class HomeKasirScreen extends StatefulWidget {
-  const HomeKasirScreen({super.key});
+class MainNavigationScreen extends StatefulWidget {
+  const MainNavigationScreen({super.key});
 
   @override
-  State<HomeKasirScreen> createState() => _HomeKasirScreenState();
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
-class _HomeKasirScreenState extends State<HomeKasirScreen> {
-  final TextEditingController _phoneController = TextEditingController();
-  late final TransactionRouter _router;
-  bool _isLoading = false;
-  String _statusLog = 'New Label Store siap melayani transaksi.';
+class _MainNavigationScreenState extends State<MainNavigationScreen> {
+  int _selectedIndex = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _router = TransactionRouter([
-      DigiflazzService(
-        username: 'USERNAME_DIGIFLAZZ_ANDA',
-        apiKey: 'DEV_KEY_DIGIFLAZZ_ANDA',
-      ),
-      IakService(
-        username: 'NO_HP_IAK_ANDA',
-        apiKey: 'SANDBOX_KEY_IAK_ANDA',
-        isProduction: false,
-      ),
-    ]);
+  final List<String> _titles = const [
+    'Kasir - New Label Store',
+    'Setting API H2H',
+    'Setting Produk & Jalur',
+    'Setting Prefix Nomor',
+  ];
+
+  void _selectMenu(int index) {
+    setState(() => _selectedIndex = index);
+    Navigator.pop(context);
   }
 
-  Future<void> _prosesBeli(String masterSku) async {
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    switch (_selectedIndex) {
+      case 0:
+        body = const KasirScreen();
+        break;
+      case 1:
+        body = const ApiSettingsScreen();
+        break;
+      case 2:
+        body = const ProductSettingsScreen();
+        break;
+      case 3:
+        body = const PrefixSettingsScreen();
+        break;
+      default:
+        body = const KasirScreen();
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_titles[_selectedIndex]),
+        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+      ),
+      drawer: Drawer(
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            DrawerHeader(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Icon(Icons.storefront, color: Colors.white, size: 40),
+                  SizedBox(height: 8),
+                  Text(
+                    'New Label Store',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    'Sistem Kasir Pulsa Multi-H2H',
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.point_of_sale),
+              title: const Text('Kasir Transaksi'),
+              selected: _selectedIndex == 0,
+              onTap: () => _selectMenu(0),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.vpn_key),
+              title: const Text('Login / Setting API H2H'),
+              subtitle: const Text('Digiflazz & IAK'),
+              selected: _selectedIndex == 1,
+              onTap: () => _selectMenu(1),
+            ),
+            ListTile(
+              leading: const Icon(Icons.inventory_2),
+              title: const Text('Setting Produk & Jalur'),
+              subtitle: const Text('SKU, Harga Modal & Jual'),
+              selected: _selectedIndex == 2,
+              onTap: () => _selectMenu(2),
+            ),
+            ListTile(
+              leading: const Icon(Icons.dialpad),
+              title: const Text('Setting Prefix Nomor'),
+              subtitle: const Text('Deteksi Operator Otomatis'),
+              selected: _selectedIndex == 3,
+              onTap: () => _selectMenu(3),
+            ),
+          ],
+        ),
+      ),
+      body: body,
+    );
+  }
+}
+
+// ============================================================================
+// 1. LAYAR KASIR (AUTO-DETECT PREFIX -> PILIH PRODUK -> KONFIRMASI -> EKSEKUSI)
+// ============================================================================
+class KasirScreen extends StatefulWidget {
+  const KasirScreen({super.key});
+
+  @override
+  State<KasirScreen> createState() => _KasirScreenState();
+}
+
+class _KasirScreenState extends State<KasirScreen> {
+  final TextEditingController _phoneController = TextEditingController();
+  final TransactionRouter _router = TransactionRouter();
+
+  String? _detectedOperator;
+  List<ProductRoute> _availableProducts = [];
+  ProductRoute? _selectedProduct;
+  bool _isLoading = false;
+  String _statusLog = 'Masukkan nomor tujuan untuk menampilkan pilihan produk.';
+
+  Future<void> _onPhoneChanged(String value) async {
+    final op = await DbHelper.instance.detectOperator(value);
+    if (op != _detectedOperator) {
+      List<ProductRoute> prods = [];
+      if (op != null) {
+        prods = await DbHelper.instance.getCatalogByOperator(op);
+      }
+      setState(() {
+        _detectedOperator = op;
+        _availableProducts = prods;
+        _selectedProduct = null;
+      });
+    }
+  }
+
+  void _showConfirmDialog(ProductRoute product) {
     final phone = _phoneController.text.trim();
-    if (phone.isEmpty) {
-      setState(() => _statusLog = 'Masukkan nomor tujuan terlebih dahulu.');
+    if (phone.length < 8) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nomor tujuan belum lengkap')),
+      );
       return;
     }
 
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Konfirmasi Transaksi'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Nomor Tujuan : $phone'),
+            Text('Operator     : ${product.operatorName}'),
+            Text('Produk       : ${product.productName}'),
+            Text('Harga Jual   : Rp ${product.sellPrice}'),
+            const SizedBox(height: 8),
+            Text(
+              'Jalur utama termurah: ${product.providerId} (Modal Rp ${product.basePrice})',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _eksekusiTransaksi(product);
+            },
+            child: const Text('Kirim Sekarang'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _eksekusiTransaksi(ProductRoute product) async {
+    final phone = _phoneController.text.trim();
     setState(() {
       _isLoading = true;
-      _statusLog = 'Mengirim pesanan $masterSku ke jalur termurah...';
+      _statusLog =
+          'Memproses ${product.productName} ke $phone via jalur termurah...';
     });
 
     final res = await _router.executeOrder(
-      masterSku: masterSku,
+      masterSku: product.masterSku,
       customerNo: phone,
     );
 
     setState(() {
       _isLoading = false;
       _statusLog = '''
-Status: ${res.status.name.toUpperCase()}
-Jalur: ${res.providerUsed}
-Ref ID: ${res.refId}
-SN: ${res.sn.isEmpty ? '-' : res.sn}
-Pesan: ${res.message}
+Status : ${res.status.name.toUpperCase()}
+Produk : ${product.productName} ($phone)
+Jalur  : ${res.providerUsed}
+Ref ID : ${res.refId}
+SN     : ${res.sn.isEmpty ? '-' : res.sn}
+Pesan  : ${res.message}
 ''';
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('New Label Store'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        TextField(
+          controller: _phoneController,
+          keyboardType: TextInputType.phone,
+          onChanged: _onPhoneChanged,
+          decoration: InputDecoration(
+            labelText: 'Nomor HP / ID Pelanggan',
+            hintText: 'Contoh: 085881613647',
+            border: const OutlineInputBorder(),
+            suffixIcon: _phoneController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _phoneController.clear();
+                      _onPhoneChanged('');
+                    },
+                  )
+                : null,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
           children: [
-            TextField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Nomor HP / ID Pelanggan',
-                border: OutlineInputBorder(),
-                hintText: 'Contoh: 081234567890',
+            const Text('Operator Terdeteksi: ',
+                style: TextStyle(fontWeight: FontWeight.w500)),
+            Chip(
+              label: Text(
+                _detectedOperator ?? 'Belum terdeteksi',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: _detectedOperator != null
+                      ? Colors.blue.shade900
+                      : Colors.grey.shade700,
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _isLoading ? null : () => _prosesBeli('TSEL10'),
-              icon: const Icon(Icons.send),
-              label: const Text('Beli Telkomsel 10.000 (Auto-Route)'),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Log Transaksi:',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : Text(_statusLog),
+              backgroundColor: _detectedOperator != null
+                  ? Colors.blue.shade100
+                  : Colors.grey.shade200,
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        if (_detectedOperator != null && _availableProducts.isEmpty)
+          Card(
+            color: Colors.orange.shade50,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Belum ada produk aktif untuk $_detectedOperator. Tambahkan di menu Setting Produk & Jalur.',
+              ),
+            ),
+          ),
+        if (_availableProducts.isNotEmpty) ...[
+          const Text(
+            'Pilih Produk:',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              childAspectRatio: 2.1,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+            ),
+            itemCount: _availableProducts.length,
+            itemBuilder: (context, index) {
+              final prod = _availableProducts[index];
+              final isSelected = _selectedProduct?.masterSku == prod.masterSku;
+              return InkWell(
+                onTap: _isLoading
+                    ? null
+                    : () {
+                        setState(() => _selectedProduct = prod);
+                      },
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isSelected ? Colors.blue.shade50 : Colors.white,
+                    border: Border.all(
+                      color: isSelected ? Colors.blue : Colors.grey.shade300,
+                      width: isSelected ? 2 : 1,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        prod.productName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Jual: Rp ${prod.sellPrice}',
+                        style: TextStyle(
+                          color: Colors.green.shade800,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: (_isLoading || _selectedProduct == null)
+                ? null
+                : () => _showConfirmDialog(_selectedProduct!),
+            icon: const Icon(Icons.send),
+            label: Text(
+              _selectedProduct == null
+                  ? 'Pilih Produk Terlebih Dahulu'
+                  : 'Eksekusi ${_selectedProduct!.productName} (Rp ${_selectedProduct!.sellPrice})',
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+        const Text('Log Transaksi:',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade200,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : Text(_statusLog),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================================
+// 2. LAYAR SETTING / LOGIN API H2H (DIGIFLAZZ & IAK)
+// ============================================================================
+class ApiSettingsScreen extends StatefulWidget {
+  const ApiSettingsScreen({super.key});
+
+  @override
+  State<ApiSettingsScreen> createState() => _ApiSettingsScreenState();
+}
+
+class _ApiSettingsScreenState extends State<ApiSettingsScreen> {
+  final _digiUserCtrl = TextEditingController();
+  final _digiKeyCtrl = TextEditingController();
+  final _iakUserCtrl = TextEditingController();
+  final _iakKeyCtrl = TextEditingController();
+  bool _iakProduction = false;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final creds = await DbHelper.instance.getCredentials();
+    setState(() {
+      _digiUserCtrl.text = creds.digiUser;
+      _digiKeyCtrl.text = creds.digiKey;
+      _iakUserCtrl.text = creds.iakUser;
+      _iakKeyCtrl.text = creds.iakKey;
+      _iakProduction = creds.iakProduction;
+      _loading = false;
+    });
+  }
+
+  Future<void> _saveData() async {
+    await DbHelper.instance.saveCredentials(
+      ApiCredentials(
+        digiUser: _digiUserCtrl.text,
+        digiKey: _digiKeyCtrl.text,
+        iakUser: _iakUserCtrl.text,
+        iakKey: _iakKeyCtrl.text,
+        iakProduction: _iakProduction,
+      ),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Kredensial API H2H berhasil disimpan!')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('Akun H2H Digiflazz',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _digiUserCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Username Digiflazz',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _digiKeyCtrl,
+          decoration: const InputDecoration(
+            labelText: 'API Key Digiflazz (Dev / Production)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const Divider(height: 32),
+        const Text('Akun H2H IAK (MobilePulsa)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _iakUserCtrl,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Username / No. HP IAK',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _iakKeyCtrl,
+          decoration: const InputDecoration(
+            labelText: 'API Key IAK',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Mode Production IAK'),
+          subtitle: Text(_iakProduction
+              ? 'Aktif (Transaksi Saldo Asli)'
+              : 'Nonaktif (Mode Sandbox / Uji Coba)'),
+          value: _iakProduction,
+          onChanged: (val) => setState(() => _iakProduction = val),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: _saveData,
+          icon: const Icon(Icons.save),
+          label: const Text('Simpan Konfigurasi API'),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================================
+// 3. LAYAR SETTING PRODUK & JALUR SUPPLIER
+// ============================================================================
+class ProductSettingsScreen extends StatefulWidget {
+  const ProductSettingsScreen({super.key});
+
+  @override
+  State<ProductSettingsScreen> createState() => _ProductSettingsScreenState();
+}
+
+class _ProductSettingsScreenState extends State<ProductSettingsScreen> {
+  List<ProductRoute> _routes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final list = await DbHelper.instance.getAllRoutes();
+    setState(() => _routes = list);
+  }
+
+  void _openForm([ProductRoute? existing]) {
+    final opCtrl = TextEditingController(text: existing?.operatorName ?? '');
+    final masterCtrl = TextEditingController(text: existing?.masterSku ?? '');
+    final nameCtrl = TextEditingController(text: existing?.productName ?? '');
+    final supSkuCtrl = TextEditingController(text: existing?.supplierSku ?? '');
+    final baseCtrl = TextEditingController(
+        text: existing != null ? existing.basePrice.toString() : '');
+    final sellCtrl = TextEditingController(
+        text: existing != null ? existing.sellPrice.toString() : '');
+    String provider = existing?.providerId ?? 'DIGIFLAZZ';
+    bool isNormal = existing?.isNormal ?? true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(existing == null ? 'Tambah Jalur Produk' : 'Edit Produk'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: opCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Operator (cth: TELKOMSEL, INDOSAT)'),
+                ),
+                TextField(
+                  controller: masterCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Master SKU (cth: TSEL10)'),
+                ),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Nama Produk (cth: Telkomsel 10.000)'),
+                ),
+                DropdownButtonFormField<String>(
+                  value: provider,
+                  decoration: const InputDecoration(labelText: 'Supplier H2H'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'DIGIFLAZZ', child: Text('DIGIFLAZZ')),
+                    DropdownMenuItem(value: 'IAK', child: Text('IAK')),
+                  ],
+                  onChanged: (v) => setDialogState(() => provider = v!),
+                ),
+                TextField(
+                  controller: supSkuCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Kode SKU Supplier (cth: s10 / htelkomsel10)'),
+                ),
+                TextField(
+                  controller: baseCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration:
+                      const InputDecoration(labelText: 'Harga Modal (Rp)'),
+                ),
+                TextField(
+                  controller: sellCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration:
+                      const InputDecoration(labelText: 'Harga Jual (Rp)'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Status Normal / Aktif'),
+                  value: isNormal,
+                  onChanged: (v) => setDialogState(() => isNormal = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (opCtrl.text.isEmpty ||
+                    masterCtrl.text.isEmpty ||
+                    nameCtrl.text.isEmpty ||
+                    supSkuCtrl.text.isEmpty) {
+                  return;
+                }
+                await DbHelper.instance.saveProductRoute(
+                  ProductRoute(
+                    id: existing?.id,
+                    operatorName: opCtrl.text.trim().toUpperCase(),
+                    masterSku: masterCtrl.text.trim().toUpperCase(),
+                    productName: nameCtrl.text.trim(),
+                    providerId: provider,
+                    supplierSku: supSkuCtrl.text.trim(),
+                    basePrice: int.tryParse(baseCtrl.text) ?? 0,
+                    sellPrice: int.tryParse(sellCtrl.text) ?? 0,
+                    isNormal: isNormal,
+                  ),
+                );
+                if (!mounted) return;
+                Navigator.pop(ctx);
+                _refresh();
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openForm(),
+        icon: const Icon(Icons.add),
+        label: const Text('Produk'),
+      ),
+      body: ListView.separated(
+        padding: const EdgeInsets.only(bottom: 80),
+        itemCount: _routes.length,
+        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final r = _routes[index];
+          return ListTile(
+            title: Text('${r.productName} [${r.masterSku}]'),
+            subtitle: Text(
+              '${r.operatorName} • ${r.providerId} (${r.supplierSku})\nModal: Rp ${r.basePrice} | Jual: Rp ${r.sellPrice}',
+            ),
+            isThreeLine: true,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  r.isNormal ? Icons.check_circle : Icons.cancel,
+                  color: r.isNormal ? Colors.green : Colors.red,
+                  size: 20,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit),
+                  onPressed: () => _openForm(r),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete, color: Colors.red),
+                  onPressed: () async {
+                    await DbHelper.instance.deleteProductRoute(r.id!);
+                    _refresh();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// 4. LAYAR SETTING PREFIX NOMOR OPERATOR
+// ============================================================================
+class PrefixSettingsScreen extends StatefulWidget {
+  const PrefixSettingsScreen({super.key});
+
+  @override
+  State<PrefixSettingsScreen> createState() => _PrefixSettingsScreenState();
+}
+
+class _PrefixSettingsScreenState extends State<PrefixSettingsScreen> {
+  List<PrefixItem> _prefixes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final list = await DbHelper.instance.getAllPrefixes();
+    setState(() => _prefixes = list);
+  }
+
+  void _addPrefixDialog() {
+    final prefixCtrl = TextEditingController();
+    final opCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tambah / Ubah Prefix'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: prefixCtrl,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              decoration: const InputDecoration(
+                labelText: '4 Digit Awalan (cth: 0858)',
+              ),
+            ),
+            TextField(
+              controller: opCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Nama Operator (cth: INDOSAT)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (prefixCtrl.text.trim().length == 4 &&
+                  opCtrl.text.trim().isNotEmpty) {
+                await DbHelper.instance.upsertPrefix(
+                  prefixCtrl.text.trim(),
+                  opCtrl.text.trim(),
+                );
+                if (!mounted) return;
+                Navigator.pop(ctx);
+                _refresh();
+              }
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addPrefixDialog,
+        icon: const Icon(Icons.add),
+        label: const Text('Prefix'),
+      ),
+      body: ListView.separated(
+        padding: const EdgeInsets.only(bottom: 80),
+        itemCount: _prefixes.length,
+        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final item = _prefixes[index];
+          return ListTile(
+            leading: CircleAvatar(child: Text(item.prefix.substring(2))),
+            title: Text(item.prefix,
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text(item.operatorName),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete, color: Colors.red),
+              onPressed: () async {
+                await DbHelper.instance.deletePrefix(item.id!);
+                _refresh();
+              },
+            ),
+          );
+        },
       ),
     );
   }
