@@ -1,0 +1,404 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+
+enum TrxStatus { success, pending, failed }
+
+class ProductRoute {
+  final int? id;
+  final String masterSku;
+  final String productName;
+  final String providerId;
+  final String supplierSku;
+  final int basePrice;
+  final int sellPrice;
+  final bool isNormal;
+
+  ProductRoute({
+    this.id,
+    required this.masterSku,
+    required this.productName,
+    required this.providerId,
+    required this.supplierSku,
+    required this.basePrice,
+    required this.sellPrice,
+    this.isNormal = true,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'master_sku': masterSku,
+        'product_name': productName,
+        'provider_id': providerId,
+        'supplier_sku': supplierSku,
+        'base_price': basePrice,
+        'sell_price': sellPrice,
+        'is_normal': isNormal ? 1 : 0,
+      };
+
+  factory ProductRoute.fromMap(Map<String, dynamic> map) => ProductRoute(
+        id: map['id'],
+        masterSku: map['master_sku'],
+        productName: map['product_name'],
+        providerId: map['provider_id'],
+        supplierSku: map['supplier_sku'],
+        basePrice: map['base_price'],
+        sellPrice: map['sell_price'],
+        isNormal: map['is_normal'] == 1,
+      );
+}
+
+class TransactionResult {
+  final String refId;
+  final String providerUsed;
+  final TrxStatus status;
+  final String sn;
+  final String message;
+  final bool isCustomerError;
+
+  TransactionResult({
+    required this.refId,
+    required this.providerUsed,
+    required this.status,
+    this.sn = '',
+    required this.message,
+    this.isCustomerError = false,
+  });
+}
+
+class DbHelper {
+  static final DbHelper instance = DbHelper._init();
+  static Database? _database;
+
+  DbHelper._init();
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, 'new_label_store.db');
+    _database = await openDatabase(path, version: 1, onCreate: _createDB);
+    return _database!;
+  }
+
+  Future<void> _createDB(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE product_routes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        master_sku TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        supplier_sku TEXT NOT NULL,
+        base_price INTEGER NOT NULL,
+        sell_price INTEGER NOT NULL,
+        is_normal INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE transactions (
+        ref_id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        customer_no TEXT NOT NULL,
+        master_sku TEXT NOT NULL,
+        provider_used TEXT NOT NULL,
+        base_price INTEGER NOT NULL,
+        sell_price INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        sn TEXT
+      )
+    ''');
+
+    await db.insert(
+      'product_routes',
+      ProductRoute(
+        masterSku: 'TSEL10',
+        productName: 'Telkomsel 10.000',
+        providerId: 'DIGIFLAZZ',
+        supplierSku: 's10',
+        basePrice: 10150,
+        sellPrice: 12000,
+      ).toMap(),
+    );
+
+    await db.insert(
+      'product_routes',
+      ProductRoute(
+        masterSku: 'TSEL10',
+        productName: 'Telkomsel 10.000',
+        providerId: 'IAK',
+        supplierSku: 'htelkomsel10',
+        basePrice: 10225,
+        sellPrice: 12000,
+      ).toMap(),
+    );
+  }
+
+  Future<List<ProductRoute>> getRoutesByMasterSku(String masterSku) async {
+    final db = await instance.database;
+    final maps = await db.query(
+      'product_routes',
+      where: 'master_sku = ? AND is_normal = 1',
+      whereArgs: [masterSku],
+      orderBy: 'base_price ASC',
+    );
+    return maps.map((e) => ProductRoute.fromMap(e)).toList();
+  }
+
+  Future<void> saveTransaction(Map<String, dynamic> trxData) async {
+    final db = await instance.database;
+    await db.insert(
+      'transactions',
+      trxData,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+}
+
+abstract class BaseProviderService {
+  String get providerId;
+  Future<TransactionResult> topUp({
+    required String refId,
+    required String supplierSku,
+    required String customerNo,
+  });
+}
+
+class DigiflazzService implements BaseProviderService {
+  final String username;
+  final String apiKey;
+
+  DigiflazzService({required this.username, required this.apiKey});
+
+  @override
+  String get providerId => 'DIGIFLAZZ';
+
+  String _sign(String suffix) =>
+      md5.convert(utf8.encode('$username$apiKey$suffix')).toString();
+
+  @override
+  Future<TransactionResult> topUp({
+    required String refId,
+    required String supplierSku,
+    required String customerNo,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('https://api.digiflazz.com/v1/transaction'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'username': username,
+              'buyer_sku_code': supplierSku,
+              'customer_no': customerNo,
+              'ref_id': refId,
+              'sign': _sign(refId),
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final body = jsonDecode(response.body);
+      final data = body['data'];
+      if (data == null) {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.failed,
+          message: 'Respons kosong dari Digiflazz',
+        );
+      }
+
+      final rawStatus = (data['status'] ?? '').toString().toLowerCase();
+      final rc = (data['rc'] ?? '').toString();
+      final message = (data['message'] ?? '').toString();
+      final sn = (data['sn'] ?? '').toString();
+      final isCustErr =
+          rc == '14' || message.toLowerCase().contains('nomor salah');
+
+      if (rawStatus == 'sukses') {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.success,
+          sn: sn,
+          message: message,
+        );
+      } else if (rawStatus == 'pending') {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.pending,
+          message: message,
+        );
+      }
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: message,
+        isCustomerError: isCustErr,
+      );
+    } catch (e) {
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: 'Koneksi gagal: $e',
+      );
+    }
+  }
+}
+
+class IakService implements BaseProviderService {
+  final String username;
+  final String apiKey;
+  final bool isProduction;
+
+  IakService({
+    required this.username,
+    required this.apiKey,
+    this.isProduction = false,
+  });
+
+  @override
+  String get providerId => 'IAK';
+
+  String _sign(String refId) =>
+      md5.convert(utf8.encode('$username$apiKey$refId')).toString();
+
+  @override
+  Future<TransactionResult> topUp({
+    required String refId,
+    required String supplierSku,
+    required String customerNo,
+  }) async {
+    final baseUrl = isProduction
+        ? 'https://prepaid.iak.id/api'
+        : 'https://prepaid.iak.dev/api';
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/top-up'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'username': username,
+              'ref_id': refId,
+              'customer_id': customerNo,
+              'product_code': supplierSku,
+              'sign': _sign(refId),
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final body = jsonDecode(response.body);
+      final data = body['data'];
+      if (data == null) {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.failed,
+          message: 'Respons kosong dari IAK',
+        );
+      }
+
+      final statusCode = data['status'] ?? 2;
+      final rc = (data['rc'] ?? '').toString();
+      final message = (data['message'] ?? '').toString();
+      final sn = (data['sn'] ?? '').toString();
+      final isCustErr = rc == '14' || rc == '201';
+
+      if (statusCode == 1) {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.success,
+          sn: sn,
+          message: message,
+        );
+      } else if (statusCode == 0) {
+        return TransactionResult(
+          refId: refId,
+          providerUsed: providerId,
+          status: TrxStatus.pending,
+          message: message,
+        );
+      }
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: message,
+        isCustomerError: isCustErr,
+      );
+    } catch (e) {
+      return TransactionResult(
+        refId: refId,
+        providerUsed: providerId,
+        status: TrxStatus.failed,
+        message: 'Koneksi gagal: $e',
+      );
+    }
+  }
+}
+
+class TransactionRouter {
+  final Map<String, BaseProviderService> _providers;
+
+  TransactionRouter(List<BaseProviderService> providerList)
+      : _providers = {for (var p in providerList) p.providerId: p};
+
+  Future<TransactionResult> executeOrder({
+    required String masterSku,
+    required String customerNo,
+  }) async {
+    final routes = await DbHelper.instance.getRoutesByMasterSku(masterSku);
+
+    if (routes.isEmpty) {
+      return TransactionResult(
+        refId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+        providerUsed: 'NONE',
+        status: TrxStatus.failed,
+        message: 'Tidak ada jalur supplier aktif untuk produk $masterSku',
+      );
+    }
+
+    final baseRefId = 'NLS-${DateTime.now().millisecondsSinceEpoch}';
+    TransactionResult? lastResult;
+
+    for (int i = 0; i < routes.length; i++) {
+      final route = routes[i];
+      final service = _providers[route.providerId];
+      if (service == null) continue;
+
+      final attemptRefId = '$baseRefId-$i';
+      final result = await service.topUp(
+        refId: attemptRefId,
+        supplierSku: route.supplierSku,
+        customerNo: customerNo,
+      );
+
+      lastResult = result;
+
+      await DbHelper.instance.saveTransaction({
+        'ref_id': attemptRefId,
+        'created_at': DateTime.now().toIso8601String(),
+        'customer_no': customerNo,
+        'master_sku': masterSku,
+        'provider_used': route.providerId,
+        'base_price': route.basePrice,
+        'sell_price': route.sellPrice,
+        'status': result.status.name.toUpperCase(),
+        'sn': result.sn,
+      });
+
+      if (result.status == TrxStatus.success ||
+          result.status == TrxStatus.pending ||
+          result.isCustomerError) {
+        return result;
+      }
+    }
+
+    return lastResult!;
+  }
+}
