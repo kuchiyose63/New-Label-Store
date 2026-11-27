@@ -22,37 +22,34 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Auto-Deteksi & Susun Ulang File Proyek
+      - name: Bersihkan Nama File & Siapkan Android
         run: |
-          echo "=== DAFTAR SEMUA FILE DI REPO ==="
-          find . -maxdepth 4 -not -path '*/.*'
+          python3 -c '
+          import os, shutil
 
-          # 1. Rapikan nama pubspec.yaml
-          for f in pubspec.yaml*; do
-            if [ -f "$f" ] && [ "$f" != "pubspec.yaml" ]; then
-              mv "$f" pubspec.yaml
-            fi
-          done
+          os.makedirs("_clean_lib/services", exist_ok=True)
+          for root, dirs, files in os.walk("."):
+              if ".git" in root or "_clean_lib" in root:
+                  continue
+              for f in files:
+                  src = os.path.join(root, f)
+                  clean_name = f.strip()
+                  if clean_name == "pubspec.yaml" and src != "./pubspec.yaml":
+                      shutil.copyfile(src, "./pubspec.yaml")
+                      os.remove(src)
+                  elif clean_name == "main.dart":
+                      shutil.copyfile(src, "_clean_lib/main.dart")
+                  elif clean_name == "h2h_engine.dart":
+                      shutil.copyfile(src, "_clean_lib/services/h2h_engine.dart")
 
-          # 2. Cari main.dart dan h2h_engine.dart di mana pun posisinya, lalu susun ulang folder lib/
-          MAIN_FILE=$(find . -type f -name "*main.dart*" | head -n 1)
-          ENGINE_FILE=$(find . -type f -name "*h2h_engine.dart*" | head -n 1)
+          for item in os.listdir("."):
+              if item.startswith("lib") and os.path.isdir(item):
+                  shutil.rmtree(item)
+          os.rename("_clean_lib", "lib")
+          '
 
-          mkdir -p _clean_lib/services
-          if [ -n "$MAIN_FILE" ]; then
-            cp "$MAIN_FILE" _clean_lib/main.dart
-          fi
-          if [ -n "$ENGINE_FILE" ]; then
-            cp "$ENGINE_FILE" _clean_lib/services/h2h_engine.dart
-          fi
-
-          rm -rf lib*
-          mv _clean_lib lib
-
-          echo "=== ISI FOLDER LIB SETELAH DIRAPIKAN ==="
           ls -la lib lib/services
 
-          # 3. Buat kerangka Android di folder sementara agar lib/ aman
           flutter create --org com.newlabelstore --project-name kasir --platforms android /tmp/template_app
           rm -rf android
           cp -r /tmp/template_app/android ./android
@@ -71,5 +68,5 @@ jobs:
       - name: Upload File APK
         uses: actions/upload-artifact@v4
         with:
-          name: New-Label-Store-APK
+          name: New-Label-Store-APK 1.03
           path: build/app/outputs/flutter-apk/app-release.apk
